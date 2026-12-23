@@ -31,6 +31,9 @@ class Fakes:
             raise Crash
         return [make_proposal()], {"shelf_price": "proposed"}
 
+    async def last_applied(self, batch_id):
+        return None
+
     async def dispatch(self, run_id, batch_id, sim_day, sim_hour, decision):
         self.dispatched.append(decision)
         return decision
@@ -38,7 +41,7 @@ class Fakes:
 
 async def test_resumes_from_checkpoint_and_dispatches_once():
     fakes = Fakes()
-    graph = build_graph(fakes, fakes, fakes, RULES, InMemorySaver())
+    graph = build_graph(fakes, fakes, fakes, fakes, RULES, InMemorySaver())
     fakes.crash = True
     with pytest.raises(Crash):
         await graph.ainvoke(START, CONFIG, durability="sync")
@@ -62,7 +65,7 @@ async def test_no_usable_proposal_dispatches_nothing():
         return [], {"shelf_price": "timed out"}
 
     fakes.ask_all = nothing
-    graph = build_graph(fakes, fakes, fakes, RULES, InMemorySaver())
+    graph = build_graph(fakes, fakes, fakes, fakes, RULES, InMemorySaver())
     state = await graph.ainvoke(START, CONFIG)
     assert state["decision"] is None
     assert fakes.dispatched == []

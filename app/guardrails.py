@@ -40,6 +40,15 @@ class Decision(BaseModel):
         return "manager" if self.tier == "manager" else "auto"
 
 
+class AppliedAction(BaseModel):
+    """What the shelf shows now: the last action applied to the batch."""
+
+    kind: str
+    price: float
+    bundle_price: float | None
+    items: list[str]
+
+
 class TierRules(BaseModel):
     max_batch_value: float
     min_confidence: float
@@ -138,10 +147,24 @@ def apply_guardrails(
     return best, rejected
 
 
-def choose_tier(decision: Decision, task: AgentTask, rules: TierRules) -> tuple[Tier, list[str]]:
+def _is_same_kit(decision: Decision, applied: AppliedAction | None) -> bool:
+    return (
+        applied is not None
+        and decision.proposal.action == applied.kind == "bundle"
+        and set(decision.proposal.items) == set(applied.items)
+        and decision.price == decision.current_price == applied.price
+        and decision.bundle_price == applied.bundle_price
+    )
+
+
+def choose_tier(
+    decision: Decision, task: AgentTask, rules: TierRules, applied: AppliedAction | None = None
+) -> tuple[Tier, list[str]]:
     """Return the tier and, for a manager decision, every reason it was not automatic."""
     if decision.proposal.action == "markdown" and decision.price == decision.current_price:
         return "hold", ["best action is to keep the current price"]
+    if _is_same_kit(decision, applied):
+        return "hold", ["this kit is already on sale at this price"]
     reasons = []
     if decision.discount > task.limits.auto_max_cut + EPS:
         reasons.append(f"total cut {decision.discount:.0%} is above {task.limits.auto_max_cut:.0%}")

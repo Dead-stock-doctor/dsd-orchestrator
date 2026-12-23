@@ -1,7 +1,9 @@
 # Stand-ins for A's and C's services, layered on the team's docker-compose.yml. Development only.
 # From the repository root:
 #   docker compose -f docker-compose.yml -f services/orchestrator/devstack/compose.yml up -d --build
-# Delete an entry here once the real service works. Paths are relative to the repository root.
+# The tests need these stand-ins to fake slow, failing and odd answers. Paths are relative to the repository root.
+
+name: dsd-stand-ins  # its own database; stop the real stack first, both use the same ports
 
 x-stand-in: &stand-in
   image: dsd/orchestrator
@@ -17,12 +19,3 @@ services:
   bundle_agent: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, bundle_agent] }
   watchdog:
     profiles: [real]  # /dev/checkpoint on the inventory stand-in does its job
-
-  auth:
-    profiles: !reset []  # nginx in web asks it about every request
-
-  web:  # B; to be added to the team's docker-compose.yml by A
-    image: dsd/web
-    build: web
-    ports: ["127.0.0.1:5173:5173"]
-    depends_on: [auth, inventory, simulator, memory, learning]

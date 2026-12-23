@@ -97,7 +97,13 @@ class McpContextLoader:
             lessons, posteriors = await asyncio.gather(
                 self._optional(
                     self._call(
-                        mcp, "get_lessons", {"situation": situation_text(batch, context), "k": 5}
+                        mcp,
+                        "get_lessons",
+                        {
+                            "situation": situation_text(batch, context),
+                            "category": batch.category,
+                            "k": 5,
+                        },
                     ),
                     [],
                 ),

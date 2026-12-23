@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
             McpContextLoader(settings.domain_mcp_url, settings),
             Agents(http, settings.agent_urls, settings.agent_timeout_s),
             dispatcher,
+            store,
             TierRules(
                 max_batch_value=settings.auto_max_batch_value,
                 min_confidence=settings.auto_min_confidence,
