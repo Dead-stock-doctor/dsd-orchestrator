@@ -321,3 +321,21 @@ def test_a_run_started_by_hand_uses_the_simulated_clock():
     decision = finished(started["run_id"])["decision"]
     assert (decision["sim_day"], decision["sim_hour"]) == (1, 17)
     assert http.post(f"{ORCHESTRATOR}/runs", json={"batch_id": "ghost"}).status_code == 404
+
+
+def test_an_unchanged_kit_does_not_go_back_to_the_manager():
+    behave(PRICING, fail=True)
+    kit = {"price": 150, "bundle_price": 210, "expected_recovery": 2000, "confidence": 0.3}
+    behave(BUNDLE, fields=kit)
+    first = finished(raise_checkpoint(batch_id="berries-01", sim_hour=14))
+    (proposal,) = pending(first["run_id"])
+    post(f"{INVENTORY}/proposals/{proposal['proposal_id']}/approve", {"price": 140})
+    wait_for(lambda: label("berries-01") == 140)
+
+    again = finished(raise_checkpoint(batch_id="berries-01", sim_hour=16))
+    assert run_row(again["run_id"])["reasons"] == ["this kit is already on sale at this price"]
+    assert [r["price"] for r in recorded(again["run_id"])] == [140]
+
+    behave(BUNDLE, fields=kit | {"price": 126})
+    deeper = finished(raise_checkpoint(batch_id="berries-01", sim_hour=17))
+    assert len(pending(deeper["run_id"])) == 1

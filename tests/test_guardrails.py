@@ -1,6 +1,7 @@
 import pytest
 
 from app.guardrails import (
+    AppliedAction,
     TierRules,
     apply_guardrails,
     choose_tier,
@@ -217,3 +218,25 @@ def test_kit_price_moves_with_the_clamped_item_price():
 def test_impossible_numbers_from_an_agent_are_rejected(changes):
     decision, rejected = decide(make_task(), make_proposal(**changes))
     assert decision is None and len(rejected) == 1
+
+
+@pytest.mark.parametrize(
+    ("changed", "tier"),
+    [
+        ({}, "hold"),  # the same kit again
+        ({"items": ["BREAD", "MILK"]}, "hold"),  # listed in another order
+        ({"bundle_price": 115}, "manager"),
+        ({"items": ["MILK"]}, "manager"),
+        ({"price": 90}, "manager"),
+        ({"kind": "markdown"}, "manager"),  # a markdown has replaced the kit since
+        (None, "manager"),  # the first time
+    ],
+)
+def test_only_an_unchanged_kit_is_kept_without_asking(changed, tier):
+    task = make_task(price=80, full=100)
+    kit = make_proposal(agent="bundle", action="bundle", items=["MILK", "BREAD"], price=80,
+                        bundle_price=110, confidence=0.3)
+    decision, _ = decide(task, kit)
+    applied = dict(kind="bundle", price=80, bundle_price=110, items=["MILK", "BREAD"])
+    last = None if changed is None else AppliedAction(**(applied | changed))
+    assert choose_tier(decision, task, RULES, last)[0] == tier

@@ -16,6 +16,7 @@ from dsd_contracts import AgentTask, Proposal
 from .clients import Agents, BatchNotAtRisk, ContextLoader
 from .dispatcher import Dispatcher
 from .guardrails import Decision, TierRules, apply_guardrails, choose_tier
+from .store import Store
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ def build_graph(
     context: ContextLoader,
     agents: Agents,
     dispatcher: Dispatcher,
+    store: Store,
     rules: TierRules,
     checkpointer: BaseCheckpointSaver,
 ) -> CompiledStateGraph:
@@ -73,7 +75,12 @@ def build_graph(
             log.warning("no usable proposal; nothing to dispatch")
             return {}
         decision = Decision.model_validate(state["decision"])
-        tier, reasons = choose_tier(decision, AgentTask.model_validate(state["task"]), rules)
+        tier, reasons = choose_tier(
+            decision,
+            AgentTask.model_validate(state["task"]),
+            rules,
+            await store.last_applied(state["batch_id"]),
+        )
         decision = decision.model_copy(update={"tier": tier, "reasons": reasons})
         log.info("tier %s for %.2f: %s", tier, decision.price, "; ".join(reasons) or "all clear")
         return {"decision": decision.model_dump(mode="json")}
@@ -92,7 +99,7 @@ def build_graph(
     graph.add_node("load_context", load_context, retry_policy=retry)
     graph.add_node("ask_agents", ask_agents)
     graph.add_node("apply_guardrails", guardrails)
-    graph.add_node("route", route)
+    graph.add_node("route", route, retry_policy=retry)
     graph.add_node("dispatch", dispatch, retry_policy=retry)
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "ask_agents")

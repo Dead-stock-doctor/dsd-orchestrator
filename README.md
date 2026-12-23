@@ -25,7 +25,8 @@ errors are in the table `orchestrator.run`.
   batch's own floor applies. Agents receive the resulting floor in their task.
 - The best proposal has the highest `expected_recovery`, capped at units × price.
 - **auto**: cut ≤ 30 %, batch value ≤ ₹5,000, confidence ≥ 0.7, and not the morning plan (a checkpoint
-  before 10:00). Keeping the price is also automatic. Otherwise **manager**.
+  before 10:00). Keeping the price is also automatic, and so is a kit that is already on sale with the same
+  items and prices. Otherwise **manager**.
 - A manager's override is applied as typed, even below the floor; the page warns first.
 
 ## Crash safety
@@ -39,7 +40,7 @@ errors are in the table `orchestrator.run`.
 - An event that keeps failing goes to `dsd.dead`; an unreachable service is retried until it is back.
 - Run one replica: two would resume each other's runs.
 
-`app/bus.py` stands in for `dsd_common.bus` until A builds it. `b2b.reply.received` is not consumed yet.
+`app/bus.py` predates `dsd_common.bus`, which now does the same job and can replace it. `b2b.reply.received` is not consumed yet.
 
 ## Settings
 

@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from .guardrails import Decision
+from .guardrails import AppliedAction, Decision
 
 SCHEMA = "orchestrator"
 
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS action (
                 CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'revoked')),
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE action ADD COLUMN IF NOT EXISTS bundle_price double precision;
 CREATE INDEX IF NOT EXISTS action_batch_status ON action (batch_id, status);
 """
 
@@ -131,11 +132,11 @@ class Store:
         """Insert the action as pending, or return the stored one when a run is resumed."""
         proposal = decision.proposal
         await self._execute(
-            "INSERT INTO action (proposal_id, run_id, batch_id, agent, kind, price, items, tier,"
-            " status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending') ON CONFLICT DO NOTHING",
+            "INSERT INTO action (proposal_id, run_id, batch_id, agent, kind, price, bundle_price,"
+            " items, tier, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending') ON CONFLICT DO NOTHING",
             (
                 decision.proposal_id, run_id, batch_id, proposal.agent, proposal.action,
-                decision.price, Jsonb(proposal.items), decision.record_tier,
+                decision.price, decision.bundle_price, Jsonb(proposal.items), decision.record_tier,
             ),
         )
         action = await self.get_action(decision.proposal_id)
@@ -147,11 +148,21 @@ class Store:
         return rows[0] if rows else None
 
     async def activate_action(self, proposal_id: str, price: float, status: str) -> None:
+        """A manager's price moves the kit price by the same rupees, as the guardrails do."""
         await self._execute(
-            "UPDATE action SET status = %s, price = %s, updated_at = now()"
+            "UPDATE action SET status = %s, price = %s, updated_at = now(),"
+            " bundle_price = round((bundle_price + %s - price)::numeric, 2)"
             " WHERE proposal_id = %s AND status = 'pending'",
-            (status, price, proposal_id),
+            (status, price, price, proposal_id),
         )
+
+    async def last_applied(self, batch_id: str) -> AppliedAction | None:
+        rows = await self._all(
+            "SELECT kind, price, bundle_price, items FROM action"
+            " WHERE batch_id = %s AND status = 'applied' ORDER BY updated_at DESC LIMIT 1",
+            (batch_id,),
+        )
+        return AppliedAction(**rows[0]) if rows else None
 
     async def list_offers(self, status: str, batch_id: str | None) -> list[dict[str, Any]]:
         return await self._all(
