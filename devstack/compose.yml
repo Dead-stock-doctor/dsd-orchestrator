@@ -1,0 +1,28 @@
+# Stand-ins for A's and C's services, layered on the team's docker-compose.yml. Development only.
+# From the repository root:
+#   docker compose -f docker-compose.yml -f services/orchestrator/devstack/compose.yml up -d --build
+# Delete an entry here once the real service works. Paths are relative to the repository root.
+
+x-stand-in: &stand-in
+  image: dsd/orchestrator
+  build: !reset null
+  pull_policy: never
+
+services:
+  inventory: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, inventory] }
+  simulator: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, simulator] }
+  memory: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, memory] }
+  learning: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, learning] }
+  pricing_agent: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, pricing_agent] }
+  bundle_agent: { <<: *stand-in, command: [/repo/.venv/bin/python, -m, devstack.stubs, bundle_agent] }
+  watchdog:
+    profiles: [real]  # /dev/checkpoint on the inventory stand-in does its job
+
+  auth:
+    profiles: !reset []  # nginx in web asks it about every request
+
+  web:  # B; to be added to the team's docker-compose.yml by A
+    image: dsd/web
+    build: web
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [auth, inventory, simulator, memory, learning]

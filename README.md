@@ -1,23 +1,64 @@
 # orchestrator
 
-Orchestrator: builds AgentTasks, calls agents, guardrails decide.
+Turns `checkpoint.due` into a price. One LangGraph run per batch:
+`load_context → ask_agents → apply_guardrails → route → dispatch`
 
 - **Owner:** B
 - **Port:** 8010
 
-## Endpoints
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | 503 if an event consumer has stopped |
+| `POST /runs` | Start a run by hand: `{batch_id}`. The simulated time comes from the batch in inventory |
+| `GET /runs/{run_id}` | Status, proposals and the decision as inventory stored it |
+| `POST /runs/{run_id}/retry` | Continue a failed run from its last checkpoint |
+| `GET /offers?status=&batch_id=` | Loyalty and B2B offers: open, accepted or revoked |
 
-- `GET /health`
-- `POST /runs`
-- `GET /runs/{run_id}`
+The last two are not in `dsd_contracts`; nobody else needs them. Agent outcomes, rejections, tier reasons and
+errors are in the table `orchestrator.run`.
 
-Stub endpoints answer **501** `{"todo": "B"}`; request and response models come from `dsd_contracts.api` (see `docs/spec/03-http-apis.md`).
+## Rules
 
-## Run
+- Price limits: never below `limits.floor_price`, never more than `MAX_CUT` off `list_price`, never above the
+  current price, on the `STEP` grid. Cuts are measured from `list_price`, so repeated small cuts add up.
+- Never below `unit_cost` until 6 simulated hours before expiry (`BELOW_COST_WITHIN_HOURS`), then only the
+  batch's own floor applies. Agents receive the resulting floor in their task.
+- The best proposal has the highest `expected_recovery`, capped at units × price.
+- **auto**: cut ≤ 30 %, batch value ≤ ₹5,000, confidence ≥ 0.7, and not the morning plan (a checkpoint
+  before 10:00). Keeping the price is also automatic. Otherwise **manager**.
+- A manager's override is applied as typed, even below the floor; the page warns first.
 
-```bash
-uv sync --all-packages            # from the repo root
+## Crash safety
+
+- Every decision goes to inventory (`POST /proposals`) before anything else happens. If inventory is down,
+  the run fails, the label stays, and a retry finishes it later. A retry sends the same `proposal_id`, so
+  inventory must keep one row per id.
+- The run row is stored before the event is acknowledged, and unfinished runs resume at start-up.
+- `run_id` comes from the event id, so a replayed event starts nothing.
+- `price.proposed` is published by an atomic Redis script, once per idempotency key.
+- An event that keeps failing goes to `dsd.dead`; an unreachable service is retried until it is back.
+- Run one replica: two would resume each other's runs.
+
+`app/bus.py` stands in for `dsd_common.bus` until A builds it. `b2b.reply.received` is not consumed yet.
+
+## Settings
+
+Defaults are in `app/settings.py`; each can be set as an environment variable. Loyalty and B2B join with
+`AGENTS=["shelf_price","bundle","loyalty","b2b"]`. Their offers never change the shelf label, and any sale
+of the batch closes its open offers.
+
+## Run and test
+
+`devstack/` holds stand-ins for A's and C's services, layered on the team's `docker-compose.yml`.
+
+```sh
+# from the repo root; needs .env (set DB_HOST_PORT if 5432 is taken)
+docker compose -f docker-compose.yml -f services/orchestrator/devstack/compose.yml up -d --build
+curl -X POST "localhost:8002/dev/checkpoint?batch_id=milk-01&sim_hour=9"     # goes to the manager
+curl -X POST "localhost:8002/dev/checkpoint?batch_id=berries-01&sim_hour=14" # automatic
+# open http://localhost:5173
+
 cd services/orchestrator
-uv run pytest
-uv run uvicorn app.main:app --reload --port 8010
+uv run pytest               # unit tests
+DSD_E2E=1 uv run pytest     # and the plan's done checks, against the stack above
 ```
