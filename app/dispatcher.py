@@ -14,13 +14,12 @@ from dsd_contracts.api import ProposalCreate, ProposalView
 
 from .bus import Bus
 from .clients import Inventory, Simulator
-from .guardrails import Decision
+from .guardrails import OFFER_KINDS, Decision
 from .store import Store
 
 log = logging.getLogger(__name__)
 
 _CHANNELS = {"markdown": "shelf", "bundle": "bundle", "offer": "offer", "b2b_deal": "b2b"}
-_OFFER_KINDS = {"offer", "b2b_deal"}
 
 
 class Dispatcher:
@@ -102,7 +101,7 @@ class Dispatcher:
         if action["status"] != "pending":
             log.info("proposal %s was already %s", action["proposal_id"], action["status"])
             return
-        if action["kind"] in _OFFER_KINDS:
+        if action["kind"] in OFFER_KINDS:
             # A private offer must not change the shelf price for everyone.
             await self._store.activate_action(action["proposal_id"], price, "open")
             return

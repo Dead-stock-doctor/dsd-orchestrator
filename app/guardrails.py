@@ -14,6 +14,9 @@ from dsd_contracts import AgentTask, Batch, Guardrails, Proposal
 EPS = 1e-9
 KIT_TOLERANCE = 0.02  # rupees: agents round the item price and the kit price separately
 
+# Private deals: they reach some shoppers or one café and leave the shelf price alone.
+OFFER_KINDS = frozenset({"offer", "b2b_deal"})
+
 Tier = Literal["auto", "manager", "hold"]
 
 
@@ -131,7 +134,11 @@ def _rejection_reason(proposal: Proposal, task: AgentTask) -> str | None:
 def apply_guardrails(
     proposals: list[Proposal], task: AgentTask
 ) -> tuple[Decision | None, list[Rejection]]:
-    """Check every proposal and return the one with the highest expected recovery."""
+    """Check every proposal and return the best one: the highest expected recovery, shelf actions first.
+
+    A batch gets one decision. An offer reaches only some shoppers, so it never takes the place of a
+    markdown or a bundle, whatever it promises; it is used when neither of them is usable.
+    """
     accepted: list[Decision] = []
     rejected: list[Rejection] = []
     batch = task.batch
@@ -161,7 +168,13 @@ def apply_guardrails(
                 expected_recovery=min(proposal.expected_recovery, price * batch.units),
             )
         )
-    best = max(accepted, key=lambda d: (d.expected_recovery, d.proposal.confidence), default=None)
+    best = max(
+        accepted,
+        key=lambda d: (
+            d.proposal.action not in OFFER_KINDS, d.expected_recovery, d.proposal.confidence
+        ),
+        default=None,
+    )
     return best, rejected
 
 

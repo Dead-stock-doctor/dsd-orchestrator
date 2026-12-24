@@ -25,7 +25,9 @@ errors are in the table `orchestrator.run`.
   batch's own floor applies. Agents receive the resulting floor in their task.
 - A kit holds the at-risk item and at least one other, never costs more than its items, and cuts the other items by at
   most `MAX_CUT`. A kit cut by more than 30 % in total goes to the manager.
-- The best proposal has the highest `expected_recovery`, capped at units × price.
+- The best proposal has the highest `expected_recovery`, capped at units × price. Markdowns and bundles come first:
+  a loyalty or B2B offer is used only when neither of them is usable. A batch gets one decision per run, and
+  `GET /runs/{id}` lists the proposals that were not chosen too.
 - **auto**: cut ≤ 30 %, batch value ≤ ₹5,000, confidence ≥ 0.7, and not the morning plan (a checkpoint
   before 10:00). Keeping the price is also automatic, and so is a kit that is already on sale with the same
   items and prices. Otherwise **manager**.

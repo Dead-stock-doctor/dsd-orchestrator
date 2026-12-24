@@ -125,6 +125,33 @@ def test_best_expected_recovery_wins():
     assert decision.proposal.agent == "bundle"
 
 
+OFFER = dict(agent="loyalty", action="offer", items=["MILK"], price=75, expected_recovery=1400)
+B2B = dict(agent="b2b", action="b2b_deal", items=["MILK"], price=70, expected_recovery=1300)
+
+
+@pytest.mark.parametrize(
+    "shelf",
+    [
+        dict(expected_recovery=100),
+        dict(price=100, expected_recovery=100),  # keeping the price
+        dict(agent="bundle", action="bundle", items=["MILK", "BREAD"], bundle_price=120, expected_recovery=100),
+    ],
+)
+def test_offers_never_replace_a_shelf_action(shelf):
+    shelf = make_proposal(**shelf)
+    for order in ([OFFER, B2B, None], [None, OFFER, B2B]):  # the order of the answers does not matter
+        decision, rejected = decide(make_task(), *(make_proposal(**o) if o else shelf for o in order))
+        assert decision.proposal.action == shelf.action
+        assert rejected == []
+
+
+def test_the_best_offer_is_used_when_no_shelf_action_is_usable():
+    unusable = make_proposal(batch_id="other", expected_recovery=9000)
+    decision, rejected = decide(make_task(), make_proposal(**B2B), unusable, make_proposal(**OFFER))
+    assert decision.proposal.action == "offer"
+    assert [r.agent for r in rejected] == ["shelf_price"]
+
+
 def test_impossible_recovery_is_capped():
     decision, _ = decide(make_task(), make_proposal(expected_recovery=1e9))
     assert decision.expected_recovery == 80 * 20

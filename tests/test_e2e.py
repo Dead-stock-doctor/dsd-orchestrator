@@ -287,6 +287,7 @@ def test_memory_outage_does_not_stop_a_run():
 
 def test_a_sale_closes_open_offers():
     behave(PRICING, fields={"action": "offer", "price": 144, "expected_recovery": 2500})
+    behave(BUNDLE, fail=True)  # an offer is used only when there is no shelf action
     shelf = label("berries-01")
     run_id = finished(raise_checkpoint(batch_id="berries-01", sim_hour=14))["run_id"]
     assert run_id in {o["run_id"] for o in get(f"{ORCHESTRATOR}/offers", batch_id="berries-01")}
