@@ -23,6 +23,8 @@ errors are in the table `orchestrator.run`.
   current price, on the `STEP` grid. Cuts are measured from `list_price`, so repeated small cuts add up.
 - Never below `unit_cost` until 6 simulated hours before expiry (`BELOW_COST_WITHIN_HOURS`), then only the
   batch's own floor applies. Agents receive the resulting floor in their task.
+- A kit holds the at-risk item and at least one other, never costs more than its items, and cuts the other items by at
+  most `MAX_CUT`. A kit cut by more than 30 % in total goes to the manager.
 - The best proposal has the highest `expected_recovery`, capped at units × price.
 - **auto**: cut ≤ 30 %, batch value ≤ ₹5,000, confidence ≥ 0.7, and not the morning plan (a checkpoint
   before 10:00). Keeping the price is also automatic, and so is a kit that is already on sale with the same

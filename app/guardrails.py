@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from dsd_contracts import AgentTask, Batch, Guardrails, Proposal
 
 EPS = 1e-9
+KIT_TOLERANCE = 0.02  # rupees: agents round the item price and the kit price separately
 
 Tier = Literal["auto", "manager", "hold"]
 
@@ -84,6 +85,12 @@ def clamp_price(batch: Batch, proposed: float, limits: Guardrails) -> float:
     return min(_ceil_paise(full * (1 - steps * limits.step)), batch.price)
 
 
+def _rest_of_kit(proposal: Proposal, task: AgentTask) -> float:
+    """Shelf price of the kit without its at-risk item."""
+    prices = {item.sku: item.price for item in task.stock}
+    return sum(prices[sku] for sku in proposal.items if sku != task.batch.sku)
+
+
 def _rejection_reason(proposal: Proposal, task: AgentTask) -> str | None:
     # Agents may be LLMs and the contract does not limit ranges, so check them here.
     numbers = (proposal.price, proposal.bundle_price, proposal.expected_recovery)
@@ -96,6 +103,10 @@ def _rejection_reason(proposal: Proposal, task: AgentTask) -> str | None:
     if proposal.action == "bundle":
         if not proposal.items:
             return "bundle has no items"
+        if task.batch.sku not in proposal.items:
+            return "bundle does not contain the at-risk item"
+        if len(proposal.items) < 2 or len(set(proposal.items)) != len(proposal.items):
+            return "a bundle needs at least two different items"
         available = {item.sku for item in task.stock if item.units > 0}
         if task.batch.units > 0:
             available.add(task.batch.sku)
@@ -105,6 +116,13 @@ def _rejection_reason(proposal: Proposal, task: AgentTask) -> str | None:
         unit_price = task.batch.price if proposal.price is None else proposal.price
         if proposal.bundle_price is not None and proposal.bundle_price < unit_price:
             return "bundle price is below the price of its at-risk item"
+        if proposal.bundle_price is not None:
+            # The at-risk item has its own limits, so the rest of the kit needs them too.
+            rest, full = proposal.bundle_price - unit_price, _rest_of_kit(proposal, task)
+            if rest > full + KIT_TOLERANCE:
+                return "bundle costs more than its items"
+            if rest < full * (1 - task.limits.max_cut) - KIT_TOLERANCE:
+                return f"bundle cuts its other items by more than {task.limits.max_cut:.0%}"
     elif proposal.price is None:
         return f"{proposal.action} has no price"
     return None
@@ -168,6 +186,11 @@ def choose_tier(
     reasons = []
     if decision.discount > task.limits.auto_max_cut + EPS:
         reasons.append(f"total cut {decision.discount:.0%} is above {task.limits.auto_max_cut:.0%}")
+    if decision.bundle_price is not None:
+        full = task.batch.list_price + _rest_of_kit(decision.proposal, task)
+        kit_cut = 1 - (decision.bundle_price + KIT_TOLERANCE) / full
+        if kit_cut > task.limits.auto_max_cut + EPS:
+            reasons.append(f"kit cut {kit_cut:.0%} is above {task.limits.auto_max_cut:.0%}")
     value = task.batch.units * task.batch.price
     if value > rules.max_batch_value:
         reasons.append(f"batch value ₹{value:,.0f} is above ₹{rules.max_batch_value:,.0f}")

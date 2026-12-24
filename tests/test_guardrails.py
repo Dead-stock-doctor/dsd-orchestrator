@@ -91,7 +91,7 @@ def test_clamp_never_breaks_a_limit():
 
 
 def test_bundle_with_missing_or_empty_stock_is_rejected():
-    for items in (["BREAD", "SALAD"], ["BREAD", "GHOST"], []):
+    for items in (["MILK", "SALAD"], ["MILK", "GHOST"], []):
         decision, rejected = decide(
             make_task(), make_proposal(agent="bundle", action="bundle", items=items)
         )
@@ -120,7 +120,7 @@ def test_best_expected_recovery_wins():
     decision, _ = decide(
         make_task(),
         make_proposal(expected_recovery=900),
-        make_proposal(agent="bundle", action="bundle", items=["BREAD"], expected_recovery=1100),
+        make_proposal(agent="bundle", action="bundle", items=["MILK", "BREAD"], expected_recovery=1100),
     )
     assert decision.proposal.agent == "bundle"
 
@@ -240,3 +240,29 @@ def test_only_an_unchanged_kit_is_kept_without_asking(changed, tier):
     applied = dict(kind="bundle", price=80, bundle_price=110, items=["MILK", "BREAD"])
     last = None if changed is None else AppliedAction(**(applied | changed))
     assert choose_tier(decision, task, RULES, last)[0] == tier
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"items": ["BREAD"]}, "at-risk"),
+        ({"items": ["MILK"]}, "two different"),
+        ({"items": ["MILK", "MILK"]}, "two different"),
+        ({"bundle_price": 80}, "other items"),  # the bread for free
+        ({"bundle_price": 99}, "other items"),  # bread at 19 of 40
+        ({"bundle_price": 121}, "more than its items"),
+    ],
+)
+def test_bad_kits_are_rejected(changes, reason):
+    kit = dict(agent="bundle", action="bundle", items=["MILK", "BREAD"], bundle_price=120)
+    decision, rejected = decide(make_task(), make_proposal(**(kit | changes)))
+    assert decision is None and reason in rejected[0].reason
+
+
+@pytest.mark.parametrize(("bundle_price", "tier"), [(100, "auto"), (95, "manager")])
+def test_a_deep_cut_on_the_whole_kit_goes_to_the_manager(bundle_price, tier):
+    """The milk alone is cut by 25 %; the kit is 140 at full price."""
+    kit = make_proposal(agent="bundle", action="bundle", items=["MILK", "BREAD"], price=75,
+                        bundle_price=bundle_price)
+    decision, _ = decide(make_task(), kit)
+    assert choose_tier(decision, make_task(), RULES)[0] == tier
