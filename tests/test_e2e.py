@@ -336,6 +336,6 @@ def test_an_unchanged_kit_does_not_go_back_to_the_manager():
     assert run_row(again["run_id"])["reasons"] == ["this kit is already on sale at this price"]
     assert [r["price"] for r in recorded(again["run_id"])] == [140]
 
-    behave(BUNDLE, fields=kit | {"price": 126})
+    behave(BUNDLE, fields=kit | {"price": 126, "bundle_price": 186})
     deeper = finished(raise_checkpoint(batch_id="berries-01", sim_hour=17))
     assert len(pending(deeper["run_id"])) == 1

@@ -64,7 +64,8 @@ class Dispatcher:
             return view
         action = await self._store.save_action(run_id, batch_id, decision)
         if tier == "auto":
-            await self._activate(action, decision.price)
+            # Inventory answers with a lower price if a manager approved one during this run.
+            await self._activate(action, decision.price if view.price is None else view.price)
             return view
         payload = PriceProposed(
             proposal_id=decision.proposal_id,

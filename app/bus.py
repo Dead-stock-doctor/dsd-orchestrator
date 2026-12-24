@@ -24,6 +24,7 @@ Handler = Callable[[Event], Awaitable[None]]
 MAX_ATTEMPTS = 5
 DEAD_LETTER_STREAM = "dsd.dead"
 SENT_TTL_S = 30 * 24 * 3600
+BLOCK_MS = 2000  # must stay below redis-py's socket timeout of 5 s, or every idle read fails
 
 # Atomic, so a crash can never leave the marker set without the event, or the reverse.
 _PUBLISH_ONCE = """
@@ -68,7 +69,7 @@ class Bus:
                     await self._ensure_group(stream)
                     ready = True
                 # "0" returns events delivered earlier but not acknowledged; ">" new ones.
-                entries = await self._read(stream, "0") or await self._read(stream, ">", 5000)
+                entries = await self._read(stream, "0") or await self._read(stream, ">", BLOCK_MS)
                 for entry_id, fields in entries:
                     await self._process(stream, entry_id, fields, handler)
             except RedisError as exc:
