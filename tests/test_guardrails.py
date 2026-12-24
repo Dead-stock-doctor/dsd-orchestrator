@@ -54,7 +54,7 @@ def make_proposal(**changes) -> Proposal:
 
 
 def decide(task, *proposals):
-    decision, rejected = apply_guardrails(list(proposals), task)
+    decision, _, rejected = apply_guardrails(list(proposals), task)
     return decision, rejected
 
 
@@ -150,6 +150,30 @@ def test_the_best_offer_is_used_when_no_shelf_action_is_usable():
     decision, rejected = decide(make_task(), make_proposal(**B2B), unusable, make_proposal(**OFFER))
     assert decision.proposal.action == "offer"
     assert [r.agent for r in rejected] == ["shelf_price"]
+
+
+def test_an_offer_goes_out_beside_the_shelf_action():
+    proposals = [make_proposal(**o) for o in ({}, OFFER, B2B)]
+    shelf, offer, _ = apply_guardrails(proposals, make_task())
+    assert (shelf.proposal.action, offer.proposal.action) == ("markdown", "offer")
+    assert shelf.proposal_id != offer.proposal_id
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [({"offer"}, "b2b_deal"), ({"b2b_deal"}, "offer"), ({"offer", "b2b_deal"}, None)],
+)
+def test_a_batch_gets_one_offer_of_each_kind_a_day(sent, expected):
+    offers = [make_proposal(**OFFER), make_proposal(**B2B)]
+    _, beside, _ = apply_guardrails([make_proposal(), *offers], make_task(), frozenset(sent))
+    alone, _, _ = apply_guardrails(offers, make_task(), frozenset(sent))
+    for offer in (beside, alone):
+        assert (offer.proposal.action if offer else None) == expected
+
+
+def test_an_offer_must_beat_the_new_shelf_price():
+    _, offer, _ = apply_guardrails([make_proposal(price=75), make_proposal(**OFFER)], make_task())
+    assert offer is None
 
 
 def test_impossible_recovery_is_capped():

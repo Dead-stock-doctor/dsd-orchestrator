@@ -131,14 +131,10 @@ def _rejection_reason(proposal: Proposal, task: AgentTask) -> str | None:
     return None
 
 
-def apply_guardrails(
+def _check(
     proposals: list[Proposal], task: AgentTask
-) -> tuple[Decision | None, list[Rejection]]:
-    """Check every proposal and return the best one: the highest expected recovery, shelf actions first.
-
-    A batch gets one decision. An offer reaches only some shoppers, so it never takes the place of a
-    markdown or a bundle, whatever it promises; it is used when neither of them is usable.
-    """
+) -> tuple[list[Decision], list[Rejection]]:
+    """Hold every proposal to the limits: the usable ones as decisions, the others with a reason."""
     accepted: list[Decision] = []
     rejected: list[Rejection] = []
     batch = task.batch
@@ -168,14 +164,37 @@ def apply_guardrails(
                 expected_recovery=min(proposal.expected_recovery, price * batch.units),
             )
         )
-    best = max(
-        accepted,
-        key=lambda d: (
-            d.proposal.action not in OFFER_KINDS, d.expected_recovery, d.proposal.confidence
-        ),
-        default=None,
+    return accepted, rejected
+
+
+def _best(decisions: list[Decision]) -> Decision | None:
+    return max(
+        decisions, key=lambda d: (d.expected_recovery, d.proposal.confidence), default=None
     )
-    return best, rejected
+
+
+def apply_guardrails(
+    proposals: list[Proposal], task: AgentTask, sent: frozenset[str] = frozenset()
+) -> tuple[Decision | None, Decision | None, list[Rejection]]:
+    """Check every proposal; return the shelf action, the private offer beside it, and the rejections.
+
+    The shelf action is the markdown or bundle with the highest expected recovery. An offer reaches only some
+    shoppers, so it never takes the place of a shelf action; the best one goes out next to it when it beats the
+    new shelf price. Without a usable shelf action the offer is the run's only decision. ``sent`` names the kinds
+    of offer this batch already has out today: a second one would reach the same people twice.
+    """
+    accepted, rejected = _check(proposals, task)
+    shelf = _best([d for d in accepted if d.proposal.action not in OFFER_KINDS])
+    to_beat = task.batch.price if shelf is None else shelf.price
+    offer = _best([
+        d for d in accepted
+        if d.proposal.action in OFFER_KINDS - sent and d.price < to_beat
+    ])
+    if shelf is None:
+        return offer, None, rejected
+    if offer is not None:
+        offer = offer.model_copy(update={"proposal_id": f"{task.run_id}-o"})
+    return shelf, offer, rejected
 
 
 def _is_same_kit(decision: Decision, applied: AppliedAction | None) -> bool:

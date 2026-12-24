@@ -39,10 +39,21 @@ CREATE TABLE IF NOT EXISTS action (
     items       jsonb NOT NULL,
     tier        text NOT NULL,
     status      text NOT NULL
-                CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'revoked')),
+                CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'declined', 'revoked')),
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE action ADD COLUMN IF NOT EXISTS bundle_price double precision;
+ALTER TABLE action ADD COLUMN IF NOT EXISTS rationale text NOT NULL DEFAULT '';
+ALTER TABLE action ADD COLUMN IF NOT EXISTS reply text;
+ALTER TABLE action DROP CONSTRAINT IF EXISTS action_status_check;
+ALTER TABLE action ADD CONSTRAINT action_status_check
+    CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'declined', 'revoked'));
+CREATE TABLE IF NOT EXISTS offer_sale (
+    event_id    text PRIMARY KEY,
+    proposal_id text NOT NULL REFERENCES action,
+    units       int  NOT NULL,
+    price       double precision NOT NULL
+);
 CREATE INDEX IF NOT EXISTS action_batch_status ON action (batch_id, status);
 """
 
@@ -133,10 +144,12 @@ class Store:
         proposal = decision.proposal
         await self._execute(
             "INSERT INTO action (proposal_id, run_id, batch_id, agent, kind, price, bundle_price,"
-            " items, tier, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending') ON CONFLICT DO NOTHING",
+            " items, tier, rationale, status)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending') ON CONFLICT DO NOTHING",
             (
                 decision.proposal_id, run_id, batch_id, proposal.agent, proposal.action,
                 decision.price, decision.bundle_price, Jsonb(proposal.items), decision.record_tier,
+                proposal.rationale,
             ),
         )
         action = await self.get_action(decision.proposal_id)
@@ -164,19 +177,73 @@ class Store:
         )
         return AppliedAction(**rows[0]) if rows else None
 
+    async def offers_sent(self, batch_id: str, sim_day: int) -> frozenset[str]:
+        """The kinds of offer this batch has out today. A deal the café declined does not count."""
+        rows = await self._all(
+            "SELECT DISTINCT a.kind FROM action a JOIN run r USING (run_id)"
+            " WHERE a.batch_id = %s AND r.sim_day = %s AND a.kind IN ('offer', 'b2b_deal')"
+            " AND a.status IN ('open', 'accepted')",
+            (batch_id, sim_day),
+        )
+        return frozenset(row["kind"] for row in rows)
+
     async def list_offers(self, status: str, batch_id: str | None) -> list[dict[str, Any]]:
+        """Offers that went out, newest first, with what they sold. An offer lasts for its day."""
         return await self._all(
-            "SELECT proposal_id, run_id, batch_id, agent, kind, price, status, updated_at"
-            " FROM action WHERE kind IN ('offer', 'b2b_deal') AND status = %s"
-            " AND (%s::text IS NULL OR batch_id = %s) ORDER BY updated_at DESC",
-            (status, batch_id, batch_id),
+            "SELECT a.proposal_id, a.run_id, a.batch_id, a.agent, a.kind, a.price, a.status,"
+            " a.rationale, a.reply, r.sim_day, r.sim_hour, a.updated_at,"
+            " coalesce(sum(s.units), 0)::int AS units_sold,"
+            " coalesce(sum(s.units * s.price), 0) AS revenue"
+            " FROM action a JOIN run r USING (run_id) LEFT JOIN offer_sale s USING (proposal_id)"
+            " WHERE a.kind IN ('offer', 'b2b_deal') AND a.status <> 'pending'"
+            " AND (%s = 'all' OR a.status = %s) AND (%s::text IS NULL OR a.batch_id = %s)"
+            " GROUP BY a.proposal_id, r.run_id ORDER BY r.sim_day DESC, r.sim_hour DESC, a.batch_id",
+            (status, status, batch_id, batch_id),
         )
 
-    async def settle_offers(self, batch_id: str, channel: str) -> int:
-        """A sale ends every open offer for its batch; the offer that made the sale is accepted."""
+    async def record_offer_sale(
+        self, event_id: str, batch_id: str, kind: str, units: int, price: float
+    ) -> bool:
+        """Credit the sale to the batch's newest offer of that kind. The event id makes a repeat harmless."""
+        # The approval event can arrive after the sale it allowed, so a pending offer counts too.
+        return bool(
+            await self._execute(
+                "WITH target AS (SELECT a.proposal_id FROM action a JOIN run r USING (run_id)"
+                "   WHERE a.batch_id = %s AND a.kind = %s"
+                "   AND a.status IN ('pending', 'open', 'accepted')"
+                "   ORDER BY a.status = 'pending', r.sim_day DESC, r.sim_hour DESC LIMIT 1),"
+                " sale AS (INSERT INTO offer_sale SELECT %s, proposal_id, %s, %s FROM target"
+                "   ON CONFLICT DO NOTHING)"
+                " UPDATE action SET status = 'accepted', updated_at = now()"
+                " WHERE proposal_id = (SELECT proposal_id FROM target)",
+                (batch_id, kind, event_id, units, price),
+            )
+        )
+
+    async def has_open_offers(self, batch_id: str) -> bool:
+        return bool(
+            await self._all(
+                "SELECT 1 AS found FROM action WHERE batch_id = %s AND status = 'open' LIMIT 1",
+                (batch_id,),
+            )
+        )
+
+    async def revoke_offers(self, batch_id: str) -> int:
         return await self._execute(
-            "UPDATE action SET updated_at = now(),"
-            " status = CASE WHEN kind = %s THEN 'accepted' ELSE 'revoked' END"
+            "UPDATE action SET status = 'revoked', updated_at = now()"
             " WHERE batch_id = %s AND status = 'open'",
-            ({"offer": "offer", "b2b": "b2b_deal"}.get(channel, ""), batch_id),
+            (batch_id,),
+        )
+
+    async def decline_deal(self, batch_id: str, partner: str, reply: str) -> bool:
+        """The café turned down the batch's newest open deal; keep its answer."""
+        return bool(
+            await self._execute(
+                "UPDATE action SET status = 'declined', reply = %s, updated_at = now()"
+                " WHERE proposal_id = (SELECT a.proposal_id FROM action a JOIN run r USING (run_id)"
+                "   WHERE a.batch_id = %s AND a.kind = 'b2b_deal' AND a.status IN ('pending', 'open')"
+                "   ORDER BY position(%s in a.rationale) > 0 DESC, a.status = 'pending',"
+                "   r.sim_day DESC, r.sim_hour DESC LIMIT 1)",
+                (reply, batch_id, partner),
+            )
         )

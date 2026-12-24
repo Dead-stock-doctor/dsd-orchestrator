@@ -12,7 +12,7 @@ Turns `checkpoint.due` into a price. One LangGraph run per batch:
 | `POST /runs` | Start a run by hand: `{batch_id}`. The simulated time comes from the batch in inventory |
 | `GET /runs/{run_id}` | Status, proposals and the decision as inventory stored it |
 | `POST /runs/{run_id}/retry` | Continue a failed run from its last checkpoint |
-| `GET /offers?status=&batch_id=` | Loyalty and B2B offers: open, accepted or revoked |
+| `GET /offers?status=&batch_id=` | Loyalty and B2B offers with their sales and the café's answer: open (default), accepted, declined, revoked or all |
 
 The last two are not in `dsd_contracts`; nobody else needs them. Agent outcomes, rejections, tier reasons and
 errors are in the table `orchestrator.run`.
@@ -25,9 +25,11 @@ errors are in the table `orchestrator.run`.
   batch's own floor applies. Agents receive the resulting floor in their task.
 - A kit holds the at-risk item and at least one other, never costs more than its items, and cuts the other items by at
   most `MAX_CUT`. A kit cut by more than 30 % in total goes to the manager.
-- The best proposal has the highest `expected_recovery`, capped at units × price. Markdowns and bundles come first:
-  a loyalty or B2B offer is used only when neither of them is usable. A batch gets one decision per run, and
-  `GET /runs/{id}` lists the proposals that were not chosen too.
+- The best proposal has the highest `expected_recovery`, capped at units × price. A batch gets one shelf action
+  (markdown or bundle) per run, and `GET /runs/{id}` lists the proposals that were not chosen too.
+- The best loyalty or B2B offer goes out **beside** the shelf action if it beats the new shelf price, and never instead
+  of one. A batch has one offer of each kind a day; after a café declines, the next run may send it a new deal.
+  Inventory keeps one pending proposal per batch, so when both need the manager only the shelf action is sent.
 - **auto**: cut ≤ 30 %, batch value ≤ ₹5,000, confidence ≥ 0.7, and not the morning plan (a checkpoint
   before 10:00). Keeping the price is also automatic, and so is a kit that is already on sale with the same
   items and prices. Otherwise **manager**.
@@ -44,13 +46,14 @@ errors are in the table `orchestrator.run`.
 - An event that keeps failing goes to `dsd.dead`; an unreachable service is retried until it is back.
 - Run one replica: two would resume each other's runs.
 
-`app/bus.py` predates `dsd_common.bus`, which now does the same job and can replace it. `b2b.reply.received` is not consumed yet.
+`app/bus.py` predates `dsd_common.bus`, which now does the same job and can replace it. A café's answer (`b2b.reply.received`) is
+stored as text for the manager to read and never acted on; the B2B agent reads the same event and negotiates.
 
 ## Settings
 
 Defaults are in `app/settings.py`; each can be set as an environment variable. Loyalty and B2B join with
-`AGENTS=["shelf_price","bundle","loyalty","b2b"]`. Their offers never change the shelf label, and any sale
-of the batch closes its open offers.
+`AGENTS=["shelf_price","bundle","loyalty","b2b"]`. Their offers never change the shelf label. Sales on
+their own channels are credited to them, and a batch that sells out closes its open offers.
 
 ## Run and test
 

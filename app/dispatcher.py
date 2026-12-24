@@ -3,6 +3,7 @@
 import logging
 
 from dsd_contracts import (
+    B2BReplyReceived,
     Event,
     PriceApproved,
     PriceProposed,
@@ -20,6 +21,8 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 _CHANNELS = {"markdown": "shelf", "bundle": "bundle", "offer": "offer", "b2b_deal": "b2b"}
+_KINDS = {"offer": "offer", "b2b": "b2b_deal"}  # which offers sell on a channel
+REPLY_MAX = 1000
 
 
 class Dispatcher:
@@ -93,9 +96,36 @@ class Dispatcher:
         await self._activate(action, approval.price)
 
     async def on_sale_completed(self, event: Event) -> None:
+        """Credit an offer with its own sales, and close the open offers of a batch that is gone.
+
+        An offer runs all day beside the shelf (D46), so an ordinary shelf sale leaves it open.
+        """
         sale = SaleCompleted.model_validate(event.payload)
-        if settled := await self._store.settle_offers(sale.batch_id, sale.channel):
-            log.info("sale of %s closed %d open offers", sale.batch_id, settled)
+        if kind := _KINDS.get(sale.channel):
+            credited = await self._store.record_offer_sale(
+                str(event.event_id), sale.batch_id, kind, sale.units, sale.price
+            )
+            log.info(
+                "%d units of %s sold by %s%s", sale.units, sale.batch_id, kind,
+                "" if credited else ", which this service did not send",
+            )
+        if await self._store.has_open_offers(sale.batch_id) and not await self._inventory.units_left(
+            sale.batch_id
+        ):
+            closed = await self._store.revoke_offers(sale.batch_id)
+            log.info("%s is sold out, closed %d open offers", sale.batch_id, closed)
+
+    async def on_b2b_reply(self, event: Event) -> None:
+        """A café turned a deal down. Its text is data: kept for the manager to read, never acted on.
+
+        The B2B agent reads the same event and answers in the batch's next run.
+        """
+        reply = B2BReplyReceived.model_validate(event.payload)
+        partner = reply.thread_id.split(":", 1)[0]
+        found = await self._store.decline_deal(reply.batch_id, partner, reply.text[:REPLY_MAX])
+        log.info(
+            "café reply for %s %s", reply.batch_id, "stored" if found else "matches no open deal"
+        )
 
     async def _activate(self, action: dict, price: float) -> None:
         if action["status"] != "pending":

@@ -285,18 +285,27 @@ def test_memory_outage_does_not_stop_a_run():
         compose("start", "memory")
 
 
-def test_a_sale_closes_open_offers():
-    behave(PRICING, fields={"action": "offer", "price": 144, "expected_recovery": 2500})
-    behave(BUNDLE, fail=True)  # an offer is used only when there is no shelf action
-    shelf = label("berries-01")
+def test_offers_and_deals_from_sending_to_sale_and_reply():
+    behave(PRICING, fields={"price": 171})
+    behave(BUNDLE, fields={"agent": "bundle", "action": "offer", "price": 144, "expected_recovery": 2500})
     run_id = finished(raise_checkpoint(batch_id="berries-01", sim_hour=14))["run_id"]
-    assert run_id in {o["run_id"] for o in get(f"{ORCHESTRATOR}/offers", batch_id="berries-01")}
-    assert label("berries-01") == shelf  # a private offer leaves the shelf alone
-    post(f"{INVENTORY}/dev/sale",
-         {"batch_id": "berries-01", "units": 1, "price": shelf, "channel": "shelf"})
-    wait_for(lambda: get(f"{ORCHESTRATOR}/offers", batch_id="berries-01") == [])
-    revoked = get(f"{ORCHESTRATOR}/offers", status="revoked", batch_id="berries-01")
-    assert run_id in {o["run_id"] for o in revoked}
+
+    def offer(status="all"):
+        found = get(f"{ORCHESTRATOR}/offers", status=status, batch_id="berries-01")
+        return next((o for o in found if o["run_id"] == run_id), None)
+
+    def sell(channel):
+        sale = {"batch_id": "berries-01", "units": 2, "price": 144, "channel": channel}
+        return post(f"{INVENTORY}/dev/sale", sale)["event_id"]
+
+    assert offer()["status"] == "open"
+    assert label("berries-01") == 171  # the shelf action goes ahead; the private price stays private
+    seen = sell("shelf")
+    wait_for(lambda: redis("SISMEMBER", "seen:orchestrator", seen) == "1")
+    assert offer()["status"] == "open"  # a shelf sale does not end the offer
+    sell("offer")
+    wait_for(lambda: offer("accepted"))
+    assert (offer()["units_sold"], offer()["revenue"]) == (2, 288)
 
 
 async def test_repeating_a_publish_after_a_crash_adds_no_second_event():

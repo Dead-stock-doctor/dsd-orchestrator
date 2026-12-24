@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI):
                 ("checkpoint.due", runner.on_checkpoint_due),
                 ("price.approved", dispatcher.on_price_approved),
                 ("sale.completed", dispatcher.on_sale_completed),
+                ("b2b.reply.received", dispatcher.on_b2b_reply),
             )
         ]
         app.state.store, app.state.runner, app.state.inventory = store, runner, inventory
@@ -117,6 +118,6 @@ async def retry_run(run_id: str):
 
 @app.get("/offers")
 async def list_offers(
-    status: Literal["open", "accepted", "revoked"] = "open", batch_id: str | None = None
+    status: Literal["open", "accepted", "declined", "revoked", "all"] = "open", batch_id: str | None = None
 ) -> list[dict]:
     return await app.state.store.list_offers(status, batch_id)

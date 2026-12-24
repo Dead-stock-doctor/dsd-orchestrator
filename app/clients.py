@@ -200,6 +200,13 @@ class Inventory:
         log.info("decision %s recorded as %s", proposal.proposal_id, proposal.status)
         return ProposalView.model_validate_json(response.content)
 
+    async def units_left(self, batch_id: str) -> int:
+        response = await self._http.get(f"{self._url}/batches/{batch_id}")
+        if response.status_code == 404:
+            return 0
+        response.raise_for_status()
+        return BatchRecord.model_validate_json(response.content).units
+
     async def sim_now(self, batch_id: str) -> tuple[int, int] | None:
         """The simulated day and hour, or None for an unknown batch.
 
