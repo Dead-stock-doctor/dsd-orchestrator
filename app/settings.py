@@ -4,6 +4,10 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dsd_common.secrets import load_key_vault
+
+load_key_vault()  # D52: secrets from Azure Key Vault when AZURE_KEYVAULT_URL is set, else .env
+
 AgentName = Literal["shelf_price", "bundle", "loyalty", "b2b"]
 
 
