@@ -147,3 +147,29 @@ async def test_direct_executor_keeps_todays_behaviour():
     await direct.send_offer(action | {"kind": "offer"}, 70.0)
     await direct.revoke_offer(action | {"kind": "offer"})
     assert labels == [("b1", 80.0)]
+
+
+async def test_a_cafe_gets_the_managers_price_and_never_the_agents_reasoning():
+    """B's review: the agent proposed Rs 38, the manager approved Rs 45; the café must be told 45, and nothing of the
+    model's words or its private reasoning ("Floor is Rs 30, so there is room to go lower") may go out."""
+    dispatcher, store, _, executor = setup()
+    await dispatcher.dispatch("r1", "b1", 1, 15, decision(
+        "p1", "manager", agent="b2b", action="b2b_deal", price=38.0, items=["BREAD-WHITE"],
+        rationale="Crumbs Bakery (bakery_crumbs), 25 units @ Rs 38.00: We can offer 25 units at Rs 38 each. "
+                  "- Floor is Rs 30, so there is room to go lower"))
+    approved = PriceApproved(proposal_id="p1", batch_id="b1", price=45.0, approved_by="m@x.in", override=True)
+    await dispatcher.on_price_approved(make_event("price.approved", approved, "p1:b1:b2b:approve"))
+    (target, tool, args), = executor.calls
+    assert (target, tool, args["price"], args["partner_id"]) == ("outreach", "send_whatsapp", 45.0, "bakery_crumbs")
+    assert args["text"] == "Bulk offer from our store: 25 units of BREAD-WHITE at Rs 45.00 per unit. Reply to accept."
+    assert "38" not in args["text"] and "Floor" not in args["text"]
+
+
+async def test_a_loyalty_push_carries_only_the_code_written_offer():
+    dispatcher, store, _, executor = setup()
+    await dispatcher.dispatch("r1", "b1", 1, 15, decision(
+        "p1", "auto", agent="loyalty", action="offer", price=48.0, items=["MILK-1L"],
+        rationale="[fitness] Protein top-up: 20% off milk - gym crowd buys after 6 pm"))
+    (_, tool, args), = executor.calls
+    assert tool == "send_push" and args["segment"] == "fitness"
+    assert args["text"] == "Members' offer: MILK-1L at Rs 48.00 today." and "gym" not in args["text"]

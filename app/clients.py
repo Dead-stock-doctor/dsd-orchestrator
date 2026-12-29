@@ -240,6 +240,22 @@ class Simulator:
 # ---- side effects of an approved action (D59) ----
 _SEGMENT = re.compile(r"^\s*\[([^\]]+)\]")  # a loyalty offer names its segment first (D46)
 _OFFER_CHANNELS = {"offer": "offer", "b2b_deal": "b2b"}
+# The head the B2B agent's code writes before the model's words: "Café name (cafe_id), 25 units @ Rs 38.00: ..."
+_B2B_HEAD = re.compile(r"^[^(]*\((?P<partner>[a-z0-9_]+)\),\s*(?P<units>\d+)\s+units\b")
+
+
+def outgoing_text(action: dict[str, Any], price: float) -> tuple[str, dict[str, Any]]:
+    """What a customer or café is sent, written by code from the APPROVED price (a manager may have changed it).
+    The proposal's rationale is the agent's own reasoning and the model's words: it is never sent (B's review)."""
+    rationale = action.get("rationale") or ""
+    item = (action.get("items") or [action["batch_id"]])[0]
+    if action["kind"] == "b2b_deal":
+        head = _B2B_HEAD.match(rationale)
+        units = f"{head['units']} units of " if head else ""
+        return (f"Bulk offer from our store: {units}{item} at Rs {price:.2f} per unit. Reply to accept.",
+                {"partner_id": head["partner"] if head else None})
+    segment = _SEGMENT.match(rationale)
+    return f"Members' offer: {item} at Rs {price:.2f} today.", {"segment": segment and segment.group(1)}
 
 
 class Executor(Protocol):
@@ -312,16 +328,12 @@ class McpExecutor:
     async def send_offer(self, action: dict[str, Any], price: float) -> None:
         run_id, batch_id = action["run_id"], action["batch_id"]
         channel = _OFFER_CHANNELS[action["kind"]]
+        text, extra = outgoing_text(action, price)
         args = {
             "idempotency_key": idempotency_key(run_id, batch_id, channel, "send"),
-            "batch_id": batch_id, "proposal_id": action["proposal_id"], "price": price,
-            "text": action.get("rationale") or "",
-        }
-        if channel == "offer":
-            segment = _SEGMENT.match(args["text"])
-            await self._call(self._outreach, "send_push", args | {"segment": segment and segment.group(1)})
-        else:
-            await self._call(self._outreach, "send_whatsapp", args)
+            "batch_id": batch_id, "proposal_id": action["proposal_id"], "price": price, "text": text,
+        } | extra
+        await self._call(self._outreach, "send_push" if channel == "offer" else "send_whatsapp", args)
 
     async def revoke_offer(self, offer: dict[str, Any]) -> None:
         channel = _OFFER_CHANNELS[offer["kind"]]
