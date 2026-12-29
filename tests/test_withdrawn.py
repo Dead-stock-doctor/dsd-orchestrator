@@ -1,9 +1,11 @@
-"""D56: a newer proposal for a batch withdraws the older pending one here too, as inventory does (D34).
+"""D60: a newer proposal for a batch withdraws the older pending one here too, as inventory does (D34).
 
 Runs on Postgres: set TEST_DATABASE_URL to a throwaway database (the test empties the orchestrator schema there).
 """
 
+import asyncio
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,14 @@ from app.store import Store, open_pool
 from .test_guardrails import make_proposal
 
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="needs TEST_DATABASE_URL")
+
+
+@pytest.fixture(scope="module")
+def event_loop_policy():
+    # psycopg's async mode cannot use Windows' default Proactor loop.
+    if sys.platform == "win32":
+        return asyncio.WindowsSelectorEventLoopPolicy()
+    return asyncio.DefaultEventLoopPolicy()
 
 
 class FakeInventory:

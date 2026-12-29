@@ -157,7 +157,7 @@ class Store:
         return action
 
     async def withdraw_pending(self, batch_id: str, keep: str) -> int:
-        """Inventory keeps one pending proposal per batch (D34): recording a new one withdrew the older (D56)."""
+        """Inventory keeps one pending proposal per batch (D34): recording a new one withdrew the older (D60)."""
         return await self._execute(
             "UPDATE action SET status = 'withdrawn', updated_at = now()"
             " WHERE batch_id = %s AND status = 'pending' AND proposal_id <> %s",
