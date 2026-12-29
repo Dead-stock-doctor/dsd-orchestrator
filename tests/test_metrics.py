@@ -49,6 +49,11 @@ async def test_runs_are_counted_by_outcome():
     assert value("dsd_orchestrator_runs_total", outcome="failed") == failed + 1
 
 
+class NoPendingStore:
+    async def withdraw_pending(self, batch_id, keep):  # D60: nothing older to withdraw
+        return 0
+
+
 class FakeInventory:
     async def record(self, body):
         return body
@@ -58,5 +63,5 @@ async def test_decisions_are_counted_by_tier_and_action():
     before = value("dsd_proposals_total", tier="hold", action="markdown")
     decision = Decision(proposal_id="p1", proposal=make_proposal(), current_price=100, price=100, discount=0,
                         expected_recovery=10, tier="hold")
-    await Dispatcher(None, None, FakeInventory(), None).dispatch("r1", "b1", 1, 14, decision)
+    await Dispatcher(NoPendingStore(), None, FakeInventory(), None).dispatch("r1", "b1", 1, 14, decision)
     assert value("dsd_proposals_total", tier="hold", action="markdown") == before + 1
