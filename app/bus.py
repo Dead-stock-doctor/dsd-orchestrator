@@ -15,6 +15,7 @@ import psycopg
 import redis.asyncio as redis
 from redis.exceptions import RedisError, ResponseError
 
+from dsd_common.metrics import EVENTS_CONSUMED, EVENTS_PUBLISHED
 from dsd_contracts import Event, EventType, from_stream, stream_name, to_stream
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,8 @@ class Bus:
         added = await self._redis.eval(
             _PUBLISH_ONCE, 2, stream_name(event.type), sent_key, field, body, SENT_TTL_S
         )
+        if added:
+            EVENTS_PUBLISHED.labels(type=event.type).inc()
         return bool(added)
 
     async def consume(self, event_type: EventType, handler: Handler) -> None:
@@ -126,6 +129,7 @@ class Bus:
             pipe.sadd(seen_key, event_id)
             pipe.xack(stream, self._group, entry_id)
             await pipe.execute()
+        EVENTS_CONSUMED.labels(type=event.type).inc()
 
     async def _dead_letter(self, stream: str, entry_id: str, fields: dict, error: str) -> None:
         log.error("bus: dead-lettered %s %s: %s", stream, entry_id, error)

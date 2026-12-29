@@ -2,6 +2,7 @@
 
 import logging
 
+from dsd_common.metrics import PROPOSALS
 from dsd_contracts import (
     B2BReplyReceived,
     Event,
@@ -64,6 +65,7 @@ class Dispatcher:
         # Recording it withdrew the batch's older pending proposal in inventory (D34); say so here too.
         if withdrawn := await self._store.withdraw_pending(batch_id, decision.proposal_id):
             log.info("withdrew %d older pending proposal(s) of %s", withdrawn, batch_id)
+        PROPOSALS.labels(tier=decision.tier or tier, action=proposal.action).inc()
         if decision.tier == "hold":
             log.info("holding price of %s", batch_id)
             return view

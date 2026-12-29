@@ -10,6 +10,7 @@ import redis.asyncio as redis
 from fastapi import FastAPI, HTTPException
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
+from dsd_common.metrics import instrument
 from dsd_contracts import api as A
 
 from .bus import Bus
@@ -85,6 +86,7 @@ app = FastAPI(
     description="Orchestrator: builds AgentTasks, calls agents, guardrails decide",
     lifespan=lifespan,
 )
+instrument(app)
 
 
 @app.get("/health")
