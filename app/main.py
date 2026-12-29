@@ -13,7 +13,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from dsd_contracts import api as A
 
 from .bus import Bus
-from .clients import Agents, Inventory, McpContextLoader, Simulator
+from .clients import Agents, DirectExecutor, Inventory, McpContextLoader, McpExecutor, Simulator
 from .dispatcher import Dispatcher
 from .graph import build_graph
 from .guardrails import TierRules
@@ -38,7 +38,12 @@ async def lifespan(app: FastAPI):
         await checkpointer.setup()
         bus = Bus(redis_client)
         inventory = Inventory(http, settings.inventory_url)
-        dispatcher = Dispatcher(store, bus, inventory, Simulator(http, settings.simulator_url))
+        executor = (
+            McpExecutor(settings.pos_esl_mcp_url, settings.outreach_mcp_url)
+            if settings.dispatch_via_mcp
+            else DirectExecutor(Simulator(http, settings.simulator_url))
+        )
+        dispatcher = Dispatcher(store, bus, inventory, executor)
         graph = build_graph(
             McpContextLoader(settings.domain_mcp_url, settings),
             Agents(http, settings.agent_urls, settings.agent_timeout_s),
@@ -64,7 +69,10 @@ async def lifespan(app: FastAPI):
         ]
         app.state.store, app.state.runner, app.state.inventory = store, runner, inventory
         app.state.consumers = consumers
-        log.info("orchestrator ready, agents: %s", ", ".join(settings.agent_urls))
+        log.info(
+            "orchestrator ready, agents: %s; actions go out %s", ", ".join(settings.agent_urls),
+            "through pos_esl_mcp and outreach_mcp" if settings.dispatch_via_mcp else "to the simulator directly",
+        )
         yield
         for consumer in consumers:
             consumer.cancel()

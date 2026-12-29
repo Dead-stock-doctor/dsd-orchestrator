@@ -49,6 +49,13 @@ errors are in the table `orchestrator.run`.
 `app/bus.py` predates `dsd_common.bus`, which now does the same job and can replace it. A café's answer (`b2b.reply.received`) is
 stored as text for the manager to read and never acted on; the B2B agent reads the same event and negotiates.
 
+## Side effects (D59)
+
+Only approved actions (auto, or a manager's `price.approved`) leave the orchestrator, through `pos_esl_mcp`
+(`set_price`, `publish_bundle`) and `outreach_mcp` (`send_push`, `send_whatsapp`, and `revoke` when a batch sells out).
+Each call is keyed `run_id:batch_id:channel:step` (steps `label`, `send`, `revoke`), so a resumed run or a redelivered
+event repeats nothing. `DISPATCH_VIA_MCP=false` goes back to `POST /labels` on the simulator directly.
+
 ## Settings
 
 Defaults are in `app/settings.py`; each can be set as an environment variable. Loyalty and B2B join with
