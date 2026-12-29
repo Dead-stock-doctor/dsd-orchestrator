@@ -24,11 +24,24 @@ class FakeStore:
     async def has_open_offers(self, batch_id):
         return any(a["batch_id"] == batch_id and a["status"] == "open" for a in self.actions.values())
 
+    async def list_offers(self, status, batch_id):
+        return [dict(a) for a in self.actions.values() if a["batch_id"] == batch_id and a["status"] == status]
+
     async def revoke_offers(self, batch_id):
         found = [a for a in self.actions.values() if a["batch_id"] == batch_id and a["status"] == "open"]
         for a in found:
             a["status"] = "revoked"
         return len(found)
+
+
+class FakeExecutor:
+    """Approved actions leave through an executor (D59); here it only records the revocations."""
+
+    def __init__(self):
+        self.revoked: list[str] = []
+
+    async def revoke_offer(self, offer):
+        self.revoked.append(offer["proposal_id"])
 
 
 class FakeInventory:
@@ -56,7 +69,7 @@ def statuses(store):
 async def test_open_offers_are_revoked_when_a_sale_empties_the_batch():
     store = FakeStore([offer("o1", "offer"), offer("d1", "b2b_deal"), offer("x1", "offer", batch="b2")])
     inventory = FakeInventory({"b1": 10, "b2": 5})
-    dispatcher = Dispatcher(store, None, inventory, None)
+    dispatcher = Dispatcher(store, None, inventory, FakeExecutor())
 
     await dispatcher.on_sale_completed(sale("offer"))
     assert statuses(store) == {"o1": "accepted", "d1": "open", "x1": "open"}  # units left: the deal stays open
@@ -75,12 +88,12 @@ async def test_open_offers_are_revoked_when_a_sale_empties_the_batch():
 
 async def test_a_deal_that_takes_the_last_units_revokes_the_other_offers():
     store = FakeStore([offer("o1", "offer"), offer("o2", "offer"), offer("d1", "b2b_deal")])
-    dispatcher = Dispatcher(store, None, FakeInventory({"b1": 0}), None)
+    dispatcher = Dispatcher(store, None, FakeInventory({"b1": 0}), FakeExecutor())
     await dispatcher.on_sale_completed(sale("b2b", units=40))
     assert statuses(store) == {"o1": "revoked", "o2": "revoked", "d1": "accepted"}
 
 
 async def test_no_open_offers_does_not_ask_inventory():
     inventory = FakeInventory({"b1": 0})
-    await Dispatcher(FakeStore([]), None, inventory, None).on_sale_completed(sale("shelf"))
+    await Dispatcher(FakeStore([]), None, inventory, FakeExecutor()).on_sale_completed(sale("shelf"))
     assert inventory.asked == 0
