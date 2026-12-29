@@ -61,6 +61,9 @@ class Dispatcher:
                 sim_hour=sim_hour,
             )
         )
+        # Recording it withdrew the batch's older pending proposal in inventory (D34); say so here too.
+        if withdrawn := await self._store.withdraw_pending(batch_id, decision.proposal_id):
+            log.info("withdrew %d older pending proposal(s) of %s", withdrawn, batch_id)
         if decision.tier == "hold":
             log.info("holding price of %s", batch_id)
             return view

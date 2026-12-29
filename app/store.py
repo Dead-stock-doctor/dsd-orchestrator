@@ -47,7 +47,7 @@ ALTER TABLE action ADD COLUMN IF NOT EXISTS rationale text NOT NULL DEFAULT '';
 ALTER TABLE action ADD COLUMN IF NOT EXISTS reply text;
 ALTER TABLE action DROP CONSTRAINT IF EXISTS action_status_check;
 ALTER TABLE action ADD CONSTRAINT action_status_check
-    CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'declined', 'revoked'));
+    CHECK (status IN ('pending', 'applied', 'open', 'accepted', 'declined', 'revoked', 'withdrawn'));
 CREATE TABLE IF NOT EXISTS offer_sale (
     event_id    text PRIMARY KEY,
     proposal_id text NOT NULL REFERENCES action,
@@ -156,6 +156,14 @@ class Store:
         assert action is not None
         return action
 
+    async def withdraw_pending(self, batch_id: str, keep: str) -> int:
+        """Inventory keeps one pending proposal per batch (D34): recording a new one withdrew the older (D56)."""
+        return await self._execute(
+            "UPDATE action SET status = 'withdrawn', updated_at = now()"
+            " WHERE batch_id = %s AND status = 'pending' AND proposal_id <> %s",
+            (batch_id, keep),
+        )
+
     async def get_action(self, proposal_id: str) -> dict[str, Any] | None:
         rows = await self._all("SELECT * FROM action WHERE proposal_id = %s", (proposal_id,))
         return rows[0] if rows else None
@@ -195,7 +203,7 @@ class Store:
             " coalesce(sum(s.units), 0)::int AS units_sold,"
             " coalesce(sum(s.units * s.price), 0) AS revenue"
             " FROM action a JOIN run r USING (run_id) LEFT JOIN offer_sale s USING (proposal_id)"
-            " WHERE a.kind IN ('offer', 'b2b_deal') AND a.status <> 'pending'"
+            " WHERE a.kind IN ('offer', 'b2b_deal') AND a.status NOT IN ('pending', 'withdrawn')"
             " AND (%s = 'all' OR a.status = %s) AND (%s::text IS NULL OR a.batch_id = %s)"
             " GROUP BY a.proposal_id, r.run_id ORDER BY r.sim_day DESC, r.sim_hour DESC, a.batch_id",
             (status, status, batch_id, batch_id),
