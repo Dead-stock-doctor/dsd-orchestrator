@@ -25,6 +25,13 @@ class FakeStore:
     async def get_action(self, proposal_id):
         return dict(self.actions[proposal_id])
 
+    async def withdraw_pending(self, batch_id, keep):  # D60
+        old = [a for a in self.actions.values()
+               if a["batch_id"] == batch_id and a["status"] == "pending" and a["proposal_id"] != keep]
+        for a in old:
+            a["status"] = "withdrawn"
+        return len(old)
+
     async def activate_action(self, proposal_id, price, status):
         self.actions[proposal_id] |= {"status": status, "price": price}
 
