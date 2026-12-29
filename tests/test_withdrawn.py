@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.clients import DirectExecutor
 from app.dispatcher import Dispatcher
 from app.guardrails import Decision
 from app.store import Store, open_pool
@@ -64,7 +65,7 @@ async def store():
 
 
 async def test_a_newer_proposal_withdraws_the_older_pending_one(store):
-    d = Dispatcher(store, FakeBus(), FakeInventory(), FakeSimulator())
+    d = Dispatcher(store, FakeBus(), FakeInventory(), DirectExecutor(FakeSimulator()))  # D59
     for run_id, hour in (("r1", 10), ("r2", 13), ("r3", 13)):
         await store.create_run(run_id, "s1", "b1", 1, hour)
     await store.create_run("r-other", "s1", "b2", 1, 10)
@@ -89,7 +90,7 @@ async def test_a_newer_proposal_withdraws_the_older_pending_one(store):
 
 
 async def test_withdrawn_offers_are_not_listed(store):
-    d = Dispatcher(store, FakeBus(), FakeInventory(), FakeSimulator())
+    d = Dispatcher(store, FakeBus(), FakeInventory(), DirectExecutor(FakeSimulator()))  # D59
     await store.create_run("r1", "s1", "b1", 1, 10)
     await store.create_run("r2", "s1", "b1", 1, 13)
     await d.dispatch("r1", "b1", 1, 10, decision("o1", "manager", action="offer"))
