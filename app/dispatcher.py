@@ -101,7 +101,9 @@ class Dispatcher:
         An offer runs all day beside the shelf (D46), so an ordinary shelf sale leaves it open.
         """
         sale = SaleCompleted.model_validate(event.payload)
-        if kind := _KINDS.get(sale.channel):
+        # A business order from the web shop is a sale of its own, not a café taking up an agent's deal.
+        is_web_order = ":web-" in event.idempotency_key
+        if not is_web_order and (kind := _KINDS.get(sale.channel)):
             credited = await self._store.record_offer_sale(
                 str(event.event_id), sale.batch_id, kind, sale.units, sale.price
             )
