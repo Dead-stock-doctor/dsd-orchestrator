@@ -11,6 +11,7 @@ import logging
 
 from langgraph.graph.state import CompiledStateGraph
 
+from dsd_common.metrics import RUNS
 from dsd_contracts import CheckpointDue, Event
 
 from .log import run_id_var
@@ -94,6 +95,8 @@ class Runner:
                     },
                 )
                 log.info("run decided")
+                RUNS.labels(outcome="decided").inc()
             except Exception as exc:
                 log.exception("run failed")
+                RUNS.labels(outcome="failed").inc()
                 await self._store.fail_run(run_id, f"{type(exc).__name__}: {exc}")
