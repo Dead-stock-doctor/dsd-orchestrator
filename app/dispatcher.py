@@ -14,7 +14,7 @@ from dsd_contracts import (
 from dsd_contracts.api import ProposalCreate, ProposalView
 
 from .bus import Bus
-from .clients import Inventory, Simulator
+from .clients import Executor, Inventory
 from .guardrails import OFFER_KINDS, Decision
 from .store import Store
 
@@ -26,11 +26,11 @@ REPLY_MAX = 1000
 
 
 class Dispatcher:
-    def __init__(self, store: Store, bus: Bus, inventory: Inventory, simulator: Simulator) -> None:
+    def __init__(self, store: Store, bus: Bus, inventory: Inventory, executor: Executor) -> None:
         self._store = store
         self._bus = bus
         self._inventory = inventory
-        self._simulator = simulator
+        self._executor = executor  # only approved actions reach it, through _activate and revocation
 
     async def dispatch(
         self, run_id: str, batch_id: str, sim_day: int, sim_hour: int, decision: Decision
@@ -117,6 +117,8 @@ class Dispatcher:
         if await self._store.has_open_offers(sale.batch_id) and not await self._inventory.units_left(
             sale.batch_id
         ):
+            for offer in await self._store.list_offers("open", sale.batch_id):
+                await self._executor.revoke_offer(offer)
             closed = await self._store.revoke_offers(sale.batch_id)
             log.info("%s is sold out, closed %d open offers", sale.batch_id, closed)
 
@@ -138,7 +140,8 @@ class Dispatcher:
             return
         if action["kind"] in OFFER_KINDS:
             # A private offer must not change the shelf price for everyone.
+            await self._executor.send_offer(action, price)
             await self._store.activate_action(action["proposal_id"], price, "open")
             return
-        await self._simulator.set_label(action["batch_id"], price)
+        await self._executor.put_on_shelf(action, price)
         await self._store.activate_action(action["proposal_id"], price, "applied")

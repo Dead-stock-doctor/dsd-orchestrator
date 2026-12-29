@@ -1,7 +1,8 @@
-"""Everything the orchestrator calls: read tools, agents, inventory and the simulator."""
+"""Everything the orchestrator calls: read tools, agents, inventory, the simulator and the execution tools."""
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable
 from typing import Any, Protocol, TypeVar
 
@@ -23,6 +24,7 @@ from dsd_contracts import (
     StockItem,
     expiry_bucket,
     hours_to_expiry,
+    idempotency_key,
     posterior_key,
     situation_text,
 )
@@ -233,3 +235,97 @@ class Simulator:
         response = await self._http.post(f"{self._url}/labels", json=body)
         response.raise_for_status()
         log.info("shelf label for %s set to %.2f", batch_id, price)
+
+
+# ---- side effects of an approved action (D59) ----
+_SEGMENT = re.compile(r"^\s*\[([^\]]+)\]")  # a loyalty offer names its segment first (D46)
+_OFFER_CHANNELS = {"offer": "offer", "b2b_deal": "b2b"}
+
+
+class Executor(Protocol):
+    """Carries out an action that is already approved: auto tier, or a manager's price.approved."""
+
+    async def put_on_shelf(self, action: dict[str, Any], price: float) -> None: ...
+
+    async def send_offer(self, action: dict[str, Any], price: float) -> None: ...
+
+    async def revoke_offer(self, offer: dict[str, Any]) -> None: ...
+
+
+class DirectExecutor:
+    """Before D59, and with DISPATCH_VIA_MCP=false: the simulator's label, nothing else.
+
+    The simulator reads offers and deals from inventory by itself (D46), so they need no call.
+    """
+
+    def __init__(self, simulator: Simulator) -> None:
+        self._simulator = simulator
+
+    async def put_on_shelf(self, action: dict[str, Any], price: float) -> None:
+        await self._simulator.set_label(action["batch_id"], price)
+
+    async def send_offer(self, action: dict[str, Any], price: float) -> None:
+        return None
+
+    async def revoke_offer(self, offer: dict[str, Any]) -> None:
+        return None
+
+
+class McpExecutor:
+    """Every side effect through the execution tool servers, each call keyed run_id:batch_id:channel:step.
+
+    A repeated call (a resumed run, a redelivered event) is a no-op on their side.
+    """
+
+    def __init__(self, pos_esl_url: str, outreach_url: str, timeout_s: float = 15) -> None:
+        self._pos_esl = f"{pos_esl_url.rstrip('/')}/mcp"
+        self._outreach = f"{outreach_url.rstrip('/')}/mcp"
+        self._timeout_s = timeout_s
+
+    async def _call(self, url: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        """A failed tool raises ToolError; an unreachable server raises an httpx error, which is retried."""
+        async with Client(StreamableHttpTransport(url), timeout=self._timeout_s) as mcp:
+            result = (await mcp.call_tool(tool, args)).structured_content or {}
+        log.info(
+            "%s %s via %s%s", tool, args["idempotency_key"], result.get("adapter"),
+            " (repeat, nothing done)" if result.get("repeated") else "",
+        )
+        return result
+
+    async def put_on_shelf(self, action: dict[str, Any], price: float) -> None:
+        run_id, batch_id = action["run_id"], action["batch_id"]
+        if action["kind"] == "bundle":
+            bundle_price = action.get("bundle_price")
+            if bundle_price is not None:  # a manager's price moves the kit by the same rupees
+                bundle_price = round(bundle_price + price - action["price"], 2)
+            await self._call(self._pos_esl, "publish_bundle", {
+                "idempotency_key": idempotency_key(run_id, batch_id, "bundle", "label"),
+                "batch_id": batch_id, "price": price, "bundle_price": bundle_price,
+                "items": list(action.get("items") or []),
+            })
+            return
+        await self._call(self._pos_esl, "set_price", {
+            "idempotency_key": idempotency_key(run_id, batch_id, "shelf", "label"),
+            "batch_id": batch_id, "price": price,
+        })
+
+    async def send_offer(self, action: dict[str, Any], price: float) -> None:
+        run_id, batch_id = action["run_id"], action["batch_id"]
+        channel = _OFFER_CHANNELS[action["kind"]]
+        args = {
+            "idempotency_key": idempotency_key(run_id, batch_id, channel, "send"),
+            "batch_id": batch_id, "proposal_id": action["proposal_id"], "price": price,
+            "text": action.get("rationale") or "",
+        }
+        if channel == "offer":
+            segment = _SEGMENT.match(args["text"])
+            await self._call(self._outreach, "send_push", args | {"segment": segment and segment.group(1)})
+        else:
+            await self._call(self._outreach, "send_whatsapp", args)
+
+    async def revoke_offer(self, offer: dict[str, Any]) -> None:
+        channel = _OFFER_CHANNELS[offer["kind"]]
+        await self._call(self._outreach, "revoke", {
+            "idempotency_key": idempotency_key(offer["run_id"], offer["batch_id"], channel, "revoke"),
+            "batch_id": offer["batch_id"], "proposal_id": offer["proposal_id"], "channel": channel,
+        })

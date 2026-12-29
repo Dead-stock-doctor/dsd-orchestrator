@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     simulator_url: str = "http://simulator:8004"
     inventory_url: str = "http://inventory:8002"
     domain_mcp_url: str = "http://domain_mcp:8101"
+    # D59: approved actions go out through the execution tool servers. false: straight to the simulator's labels.
+    dispatch_via_mcp: bool = True
+    pos_esl_mcp_url: str = "http://pos_esl_mcp:8105"
+    outreach_mcp_url: str = "http://outreach_mcp:8104"
     pricing_agent_url: str = "http://pricing_agent:8201"
     bundle_agent_url: str = "http://bundle_agent:8202"
     loyalty_agent_url: str = "http://loyalty_agent:8203"
