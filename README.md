@@ -3,6 +3,14 @@
 
 Part of Dead Stock Doctor: the whole system, its docs and how to run it are in [dead-stock-doctor/dsd-platform](https://github.com/dead-stock-doctor/dsd-platform).
 
+**In short:**
+
+- Runs one pricing run per flagged batch: asks the agents, collects proposals, sends them on.
+- Talks to agents over A2A and to tools over MCP (domain, POS/ESL, outreach).
+- Executes approved actions (labels, offers) and revokes open offers when a sale sells a batch out.
+- Agents propose; code decides — it never lets model output change a price directly.
+- `devstack/` holds the end-to-end test stack.
+
 - **Owner:** Mohammad (B), team `@dead-stock-doctor/team-orchestration`
 - **Port:** 8010
 - **Image:** `ghcr.io/dead-stock-doctor/dsd-orchestrator:<git sha>` (and `:main`)
