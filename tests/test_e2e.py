@@ -1,7 +1,8 @@
 """The plan's done checks against the running dev stack (real Redis, Postgres and MCP).
 
-    docker compose -f docker-compose.yml -f services/orchestrator/devstack/compose.yml up -d --build
-    cd services/orchestrator && DSD_E2E=1 uv run pytest tests/test_e2e.py
+    cd ../dsd-platform   # a sibling clone (make clone-all); DSD_PLATFORM_DIR overrides it
+    docker compose -f docker-compose.yml -f compose.dev.yml -f ../dsd-orchestrator/devstack/compose.yml up -d --build
+    cd ../dsd-orchestrator && DSD_E2E=1 uv run pytest tests/test_e2e.py
 """
 
 import os
@@ -28,8 +29,9 @@ MEMORY = "http://127.0.0.1:8005"
 ORCHESTRATOR = "http://127.0.0.1:8010"
 PRICING = "http://127.0.0.1:8201"
 BUNDLE = "http://127.0.0.1:8202"
-ROOT = Path(__file__).parents[3]
-COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "services/orchestrator/devstack/compose.yml"]
+HERE = Path(__file__).resolve().parents[1]
+ROOT = Path(os.getenv("DSD_PLATFORM_DIR") or HERE.parent / "dsd-platform")
+COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "compose.dev.yml", "-f", str(HERE / "devstack" / "compose.yml")]
 
 
 def host_address(name: str, default: str) -> str:

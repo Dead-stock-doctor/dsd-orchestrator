@@ -1,3 +1,39 @@
+<!-- repo-header -->
+# dsd-orchestrator
+
+Part of Dead Stock Doctor: the whole system, its docs and how to run it are in [dead-stock-doctor/dsd-platform](https://github.com/dead-stock-doctor/dsd-platform).
+
+- **Owner:** Mohammad (B), team `@dead-stock-doctor/team-orchestration`
+- **Port:** 8010
+- **Image:** `ghcr.io/dead-stock-doctor/dsd-orchestrator:<git sha>` (and `:main`)
+
+## Endpoints
+
+- `GET /health`
+- `GET /offers`
+- `POST /runs`
+- `GET /runs/{run_id}`
+- `POST /runs/{run_id}/retry`
+
+## Run
+
+```sh
+docker build -t dsd-orchestrator . && docker run --env-file .env -p 8010:8010 dsd-orchestrator
+# or the whole system: see dsd-platform (make clone-all && make up)
+```
+
+## Test
+
+```sh
+uv sync
+uv run ruff check .
+uv run pytest -q
+```
+
+The database tests need Postgres with pgvector: set `DATABASE_URL` and `TEST_DATABASE_URL` to `postgresql+asyncpg://dsd:dsd@localhost:5432/dsd` (CI starts `pgvector/pgvector:pg16`); without them they skip or use SQLite.
+
+<!-- /repo-header -->
+
 # orchestrator
 
 Turns `checkpoint.due` into a price. One LangGraph run per batch:
@@ -68,7 +104,7 @@ their own channels are credited to them, and a batch that sells out closes its o
 
 ```sh
 # from the repo root; needs .env (set DB_HOST_PORT if 5432 is taken)
-docker compose -f docker-compose.yml -f services/orchestrator/devstack/compose.yml up -d --build
+cd ../dsd-platform && docker compose -f docker-compose.yml -f compose.dev.yml -f ../dsd-orchestrator/devstack/compose.yml up -d --build
 curl -X POST "localhost:8002/dev/checkpoint?batch_id=milk-01&sim_hour=9"     # goes to the manager
 curl -X POST "localhost:8002/dev/checkpoint?batch_id=berries-01&sim_hour=14" # automatic
 # open http://localhost:5173
